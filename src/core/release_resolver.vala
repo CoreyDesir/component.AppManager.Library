@@ -1,0 +1,415 @@
+using AppImageDownloader.Utils;
+
+namespace AppImageDownloader.Core {
+    public class ReleaseResolver : Object {
+        public static bool is_direct_appimage_url(string? url) {
+            if (url == null || url.strip() == "") {
+                return false;
+            }
+            // string.split() on an empty value can hand back a null token, and
+            // calling down() on that token aborts in GLib.
+            var query = url.index_of("?");
+            var path = query < 0 ? url : url.substring(0, query);
+            return path.down().has_suffix(".appimage");
+        }
+
+        public static string? normalize_github_repo(string raw) {
+            var value = raw.strip();
+            if (value == "") {
+                return null;
+            }
+            if (value.has_suffix(".git")) {
+                value = value.substring(0, value.length - 4);
+            }
+            try {
+                var remote = new Regex("(?:https?://)?(?:www\\.)?github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)");
+                MatchInfo match;
+                if (remote.match(value, 0, out match)) {
+                    return "%s/%s".printf(match.fetch(1), match.fetch(2));
+                }
+                var slug = new Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+                if (slug.match(value)) {
+                    return value;
+                }
+            } catch (RegexError e) {
+                warning("GitHub repository parse failed: %s", e.message);
+            }
+            return null;
+        }
+
+        // Fills version and released (YYYYMMDD) from the latest GitHub release.
+        // AM and Portable Linux Apps only name the app in their lists, so those
+        // rows consult the install script for the repository first.
+        public static async bool fill_release_stamp(CatalogEntry entry, Cancellable? cancellable = null) throws Error {
+            if (entry.version.strip() != "" && entry.released.strip() != "") {
+                return true;
+            }
+            var repo = yield github_repo_for_stamp(entry, cancellable);
+            if (repo == null || repo.strip() == "") {
+                return false;
+            }
+            var cache = new CatalogCache();
+            string text;
+            try {
+                text = yield cache.fetch(
+                    "github-latest-%s.json".printf(sanitize_filename(repo.replace("/", "-"))),
+                    "https://api.github.com/repos/%s/releases/latest".printf(repo),
+                    false,
+                    cancellable
+                );
+            } catch (Error e) {
+                if (cancellable != null && cancellable.is_cancelled()) {
+                    throw e;
+                }
+                if (e.message.contains("403")) {
+                    throw e;
+                }
+                return false;
+            }
+            var parser = new Json.Parser();
+            try {
+                parser.load_from_data(text);
+            } catch (Error e) {
+                return false;
+            }
+            var root = parser.get_root();
+            if (root == null || root.get_node_type() != Json.NodeType.OBJECT) {
+                return false;
+            }
+            var release = root.get_object();
+            var tag = JsonFields.str(release, "tag_name").strip();
+            var published = CatalogEntry.compact_date(JsonFields.str(release, "published_at"));
+            if (tag == "" || published == "") {
+                return false;
+            }
+            if (entry.version.strip() == "") {
+                entry.version = tag;
+            }
+            if (entry.released.strip() == "") {
+                entry.released = published;
+            }
+            return true;
+        }
+
+        public static async string resolve(CatalogEntry entry, Cancellable? cancellable = null) throws Error {
+            if (is_direct_appimage_url(entry.direct_url)) {
+                return entry.direct_url;
+            }
+            if (entry.ocs_id.strip() != "") {
+                return yield resolve_hub(entry, cancellable);
+            }
+            if (entry.source == CatalogSource.AM || entry.source == CatalogSource.PORTABLE_LINUX_APPS) {
+                return yield resolve_am_script(entry, cancellable);
+            }
+            if (entry.github_repo.strip() != "") {
+                var url = yield github_appimage(entry.github_repo, cancellable);
+                if (url != null) {
+                    return url;
+                }
+                throw new IOError.FAILED(
+                    "No AppImage asset was found in the latest GitHub releases for %s.".printf(entry.github_repo)
+                );
+            }
+            if (entry.page_url != "") {
+                throw new IOError.NOT_FOUND(
+                    "No direct AppImage was published for %s. The listing page is %s.".printf(entry.name, entry.page_url)
+                );
+            }
+            throw new IOError.NOT_FOUND("No download could be found for %s.".printf(entry.name));
+        }
+
+        public static string filename_for(CatalogEntry entry, string url) {
+            if (entry.download_name.down().has_suffix(".appimage")) {
+                return sanitize_filename(entry.download_name);
+            }
+            var path = Uri.unescape_string(url.split("?")[0]) ?? url.split("?")[0];
+            var basename = Path.get_basename(path);
+            if (!basename.down().has_suffix(".appimage")) {
+                var stem = entry.slug.strip() != "" ? entry.slug : entry.name;
+                basename = sanitize_filename(stem) + ".AppImage";
+            }
+            return sanitize_filename(basename);
+        }
+
+        public static string sanitize_filename(string name) {
+            var builder = new StringBuilder();
+            int index = 0;
+            int count = 0;
+            unichar character;
+            while (name.get_next_char(ref index, out character) && count < 160) {
+                if (character.isalnum() || character == '.' || character == '-' || character == '_') {
+                    builder.append_unichar(character);
+                } else {
+                    builder.append_c('_');
+                }
+                count++;
+            }
+            var cleaned = builder.str.strip();
+            if (cleaned == "" || cleaned == "." || cleaned == "..") {
+                return "download.AppImage";
+            }
+            return cleaned;
+        }
+
+        private static async string resolve_hub(CatalogEntry entry, Cancellable? cancellable) throws Error {
+            var url = "https://api.appimagehub.com/ocs/v1/content/download/%s/1?format=json".printf(
+                Uri.escape_string(entry.ocs_id)
+            );
+            var text = yield HttpClient.get_string(url, cancellable);
+            var parser = new Json.Parser();
+            parser.load_from_data(text);
+            var root = parser.get_root();
+            if (root == null || root.get_node_type() != Json.NodeType.OBJECT) {
+                throw new IOError.FAILED("AppImageHub did not return a download link");
+            }
+            var data = JsonFields.array(root.get_object(), "data");
+            if (data == null || data.get_length() == 0) {
+                throw new IOError.FAILED("AppImageHub did not return a download link");
+            }
+            var first = data.get_element(0);
+            if (first.get_node_type() != Json.NodeType.OBJECT) {
+                throw new IOError.FAILED("AppImageHub download record was empty");
+            }
+            var link = JsonFields.str(first.get_object(), "downloadlink").strip();
+            if (link == "") {
+                throw new IOError.FAILED("AppImageHub download link was empty");
+            }
+            var filename = entry.download_name.strip();
+            if (filename == "") {
+                filename = Path.get_basename((Uri.unescape_string(link.split("?")[0]) ?? link));
+            }
+            if (!filename.down().has_suffix(".appimage")) {
+                throw new IOError.FAILED(
+                    "%s is listed on AppImageHub as %s, which is not an AppImage.".printf(entry.name, filename)
+                );
+            }
+            entry.download_name = filename;
+            return link;
+        }
+
+        private static async string? github_repo_for_stamp(CatalogEntry entry, Cancellable? cancellable) throws Error {
+            if (entry.github_repo.strip() != "") {
+                return entry.github_repo.strip();
+            }
+            if (entry.source != CatalogSource.AM && entry.source != CatalogSource.PORTABLE_LINUX_APPS) {
+                return null;
+            }
+            if (entry.slug.strip() == "") {
+                return null;
+            }
+            var arch = HostInfo.arch();
+            var cache = new CatalogCache();
+            string script;
+            try {
+                script = yield cache.fetch(
+                    "am-script-%s-%s".printf(arch, sanitize_filename(entry.slug)),
+                    "https://raw.githubusercontent.com/ivan-hc/AM/main/programs/%s/%s".printf(
+                        arch,
+                        Uri.escape_string(entry.slug)
+                    ),
+                    false,
+                    cancellable
+                );
+            } catch (Error e) {
+                if (cancellable != null && cancellable.is_cancelled()) {
+                    throw e;
+                }
+                if (e.message.contains("403") || arch == "x86_64") {
+                    if (e.message.contains("403")) {
+                        throw e;
+                    }
+                    return null;
+                }
+                script = yield cache.fetch(
+                    "am-script-x86_64-%s".printf(sanitize_filename(entry.slug)),
+                    "https://raw.githubusercontent.com/ivan-hc/AM/main/programs/x86_64/%s".printf(
+                        Uri.escape_string(entry.slug)
+                    ),
+                    false,
+                    cancellable
+                );
+            }
+            var repo = github_repo_from_script(script);
+            if (repo != null) {
+                entry.github_repo = repo;
+            }
+            return repo;
+        }
+
+        private static async string resolve_am_script(CatalogEntry entry, Cancellable? cancellable) throws Error {
+            var arch = HostInfo.arch();
+            var script_url = "https://raw.githubusercontent.com/ivan-hc/AM/main/programs/%s/%s".printf(
+                arch,
+                Uri.escape_string(entry.slug)
+            );
+            string script;
+            try {
+                script = yield HttpClient.get_string(script_url, cancellable);
+            } catch (Error e) {
+                if (arch == "x86_64") {
+                    throw new IOError.FAILED(
+                        "AM has no install script for %s. %s".printf(entry.slug, TextUtil.brief_error(e.message))
+                    );
+                }
+                script = yield HttpClient.get_string(
+                    "https://raw.githubusercontent.com/ivan-hc/AM/main/programs/x86_64/%s".printf(
+                        Uri.escape_string(entry.slug)
+                    ),
+                    cancellable
+                );
+            }
+            if (!script.contains("APP=") && !script.contains("SITE=")) {
+                throw new IOError.FAILED("AM did not return an install script for %s.".printf(entry.slug));
+            }
+
+            var repo = github_repo_from_script(script);
+            if (repo != null) {
+                var url = yield github_appimage(repo, cancellable);
+                if (url != null) {
+                    return url;
+                }
+            }
+            var direct = direct_appimage_url(script);
+            if (direct != null) {
+                return direct;
+            }
+            throw new IOError.FAILED(
+                "%s does not publish an AppImage URL in its AM install script.".printf(entry.name)
+            );
+        }
+
+        private static string? github_repo_from_script(string script) {
+            try {
+                MatchInfo match;
+                var api = new Regex("api\\.github\\.com/repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases");
+                if (api.match(script, 0, out match)) {
+                    return "%s/%s".printf(match.fetch(1), match.fetch(2));
+                }
+                var site = new Regex("(?m)^SITE=\"([^\"]+)\"");
+                if (site.match(script, 0, out match)) {
+                    return normalize_github_repo(match.fetch(1));
+                }
+            } catch (RegexError e) {
+                warning("AM script parse failed: %s", e.message);
+            }
+            return null;
+        }
+
+        private static string? direct_appimage_url(string script) {
+            try {
+                var remote = new Regex("https?://[^\\s\"'<>]+\\.AppImage", RegexCompileFlags.CASELESS);
+                MatchInfo match;
+                if (remote.match(script, 0, out match)) {
+                    return match.fetch(0);
+                }
+            } catch (RegexError e) {
+                warning("AM download URL parse failed: %s", e.message);
+            }
+            return null;
+        }
+
+        private static async string? github_appimage(string repo, Cancellable? cancellable) throws Error {
+            var latest = "https://api.github.com/repos/%s/releases/latest".printf(repo);
+            try {
+                var text = yield HttpClient.get_string(latest, cancellable);
+                var url = appimage_from_release_text(text, false);
+                if (url != null) {
+                    return url;
+                }
+            } catch (Error e) {
+                if (cancellable != null && cancellable.is_cancelled()) {
+                    throw e;
+                }
+            }
+
+            var list_url = "https://api.github.com/repos/%s/releases?per_page=8".printf(repo);
+            var list_text = yield HttpClient.get_string(list_url, cancellable);
+            return appimage_from_release_text(list_text, true);
+        }
+
+        private static string? appimage_from_release_text(string text, bool list) throws Error {
+            var parser = new Json.Parser();
+            parser.load_from_data(text);
+            var root = parser.get_root();
+            if (root == null) {
+                return null;
+            }
+            if (!list) {
+                if (root.get_node_type() != Json.NodeType.OBJECT) {
+                    return null;
+                }
+                return pick_asset(root.get_object());
+            }
+            if (root.get_node_type() != Json.NodeType.ARRAY) {
+                return null;
+            }
+            string? found = null;
+            root.get_array().foreach_element((arr, index, node) => {
+                if (found != null || node.get_node_type() != Json.NodeType.OBJECT) {
+                    return;
+                }
+                found = pick_asset(node.get_object());
+            });
+            return found;
+        }
+
+        private static string? pick_asset(Json.Object release) {
+            var assets = JsonFields.array(release, "assets");
+            if (assets == null) {
+                return null;
+            }
+            string? best_url = null;
+            int best_score = -1;
+            assets.foreach_element((arr, index, node) => {
+                if (node.get_node_type() != Json.NodeType.OBJECT) {
+                    return;
+                }
+                var asset = node.get_object();
+                var name = JsonFields.str(asset, "name");
+                var url = JsonFields.str(asset, "browser_download_url");
+                var score = asset_score(name);
+                if (url != "" && score > best_score) {
+                    best_score = score;
+                    best_url = url;
+                }
+            });
+            return best_score >= 0 ? best_url : null;
+        }
+
+        // Prefer an AppImage built for this machine. zsync metadata and other
+        // CPU families stay available only when nothing closer was published.
+        public static int asset_score(string name) {
+            var lower = name.down();
+            if (!lower.has_suffix(".appimage")) {
+                return -1;
+            }
+            var arch = HostInfo.arch();
+            if (arch == "aarch64") {
+                if (lower.contains("aarch64") || lower.contains("arm64")) {
+                    return 100;
+                }
+                if (lower.contains("x86_64") || lower.contains("amd64") || lower.contains("i386") || lower.contains("i686")) {
+                    return 5;
+                }
+                return 40;
+            }
+            if (arch == "i686") {
+                if (lower.contains("i386") || lower.contains("i686")) {
+                    return 100;
+                }
+                if (lower.contains("aarch64") || lower.contains("arm64") || lower.contains("x86_64")) {
+                    return 5;
+                }
+                return 40;
+            }
+            if (lower.contains("aarch64") || lower.contains("arm64") || lower.contains("armhf")
+                || lower.contains("i386") || lower.contains("i686")) {
+                return 5;
+            }
+            if (lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x86-64")) {
+                return 100;
+            }
+            return 50;
+        }
+    }
+}

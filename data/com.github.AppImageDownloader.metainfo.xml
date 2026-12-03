@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.github.AppImageDownloader</id>
+  <name>AppImage Downloader</name>
+  <summary>Browse, search, and download AppImages</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Search the AppImage Catalog, AppImageHub, AM, Portable Linux Apps, Anylinux, and Zap,
+      then download an AppImage into your Applications folder.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.github.AppImageDownloader.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-02"/>
+  </releases>
+</component>

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=AppImage Downloader
+GenericName=AppImage Store
+Comment=Browse, search, and download AppImages
+Categories=System;PackageManager;GTK;GNOME;
+Exec=appimage-downloader
+TryExec=appimage-downloader
+Icon=com.github.AppImageDownloader
+Terminal=false
+Type=Application
+StartupNotify=true
+Keywords=AppImage;download;store;portable;
+StartupWMClass=com.github.AppImageDownloader

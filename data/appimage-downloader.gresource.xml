@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/com/github/AppImageDownloader/icons/scalable/apps">
+    <file alias="com.github.AppImageDownloader.svg" preprocess="xml-stripblanks">data/icons/com.github.AppImageDownloader.svg</file>
+  </gresource>
+</gresources>

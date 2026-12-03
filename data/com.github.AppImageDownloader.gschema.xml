@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="com.github.AppImageDownloader" path="/com/github/AppImageDownloader/">
+    <key name="download-directory" type="s">
+      <default>''</default>
+      <summary>AppImage download directory</summary>
+      <description>Folder where downloaded AppImages are saved. Empty uses ~/Applications.</description>
+    </key>
+    <key name="make-executable" type="b">
+      <default>true</default>
+      <summary>Mark downloaded AppImages executable</summary>
+      <description>Set the executable bit on each AppImage after it finishes downloading.</description>
+    </key>
+    <key name="open-folder-after-download" type="b">
+      <default>false</default>
+      <summary>Open the download folder when a download finishes</summary>
+    </key>
+  </schema>
+</schemalist>
