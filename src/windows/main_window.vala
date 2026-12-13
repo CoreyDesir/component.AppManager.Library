@@ -500,22 +500,137 @@ namespace AppImageDownloader.Windows {
             }
             var entry = selected_entry;
             var directory = AppSettings.display_path(AppSettings.get_default().get_download_directory());
-            var body = "Save the latest AppImage from %s into %s.".printf(entry.source_label, directory);
-            if (entry.summary.strip() != "") {
-                body += "\n\n%s".printf(TextUtil.truncate(entry.summary, 240));
-            }
-            var dialog = new Adw.MessageDialog(this, "Download %s?".printf(entry.name), body);
+            var dialog = new Adw.AlertDialog(
+                "Download %s?".printf(entry.name),
+                "Save the latest AppImage from %s into %s.".printf(entry.source_label, directory)
+            );
+            Gtk.Label version_label;
+            dialog.extra_child = build_download_preview(entry, out version_label);
             dialog.add_response("cancel", "Cancel");
             dialog.add_response("download", "Download");
             dialog.set_response_appearance("download", Adw.ResponseAppearance.SUGGESTED);
-            dialog.set_default_response("download");
-            dialog.set_close_response("cancel");
+            dialog.default_response = "download";
+            dialog.close_response = "cancel";
             dialog.response.connect((response) => {
                 if (response == "download") {
                     start_download(entry);
                 }
             });
-            dialog.present();
+            dialog.present(this);
+            refresh_download_stamp.begin(entry, version_label);
+        }
+
+        private Gtk.Widget build_download_preview(CatalogEntry entry, out Gtk.Label version_label) {
+            var root = new Gtk.Box(Gtk.Orientation.VERTICAL, 12);
+            root.hexpand = true;
+            root.width_request = 360;
+
+            var header = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 12);
+            header.halign = Gtk.Align.START;
+
+            var icon = new Gtk.Image.from_icon_name("package-x-generic-symbolic");
+            icon.pixel_size = 64;
+            icon.valign = Gtk.Align.START;
+            if (entry.icon_url.strip() != "") {
+                icon_queue.enqueue(entry.icon_url, icon);
+            }
+            header.append(icon);
+
+            var meta = new Gtk.Box(Gtk.Orientation.VERTICAL, 4);
+            meta.hexpand = true;
+            meta.valign = Gtk.Align.CENTER;
+
+            var stamp = version_date_text(entry);
+            version_label = new Gtk.Label(stamp);
+            version_label.xalign = 0;
+            version_label.wrap = true;
+            version_label.add_css_class("heading");
+            version_label.visible = stamp != "";
+            meta.append(version_label);
+
+            var website = website_for(entry);
+            if (website != "") {
+                var link = new Gtk.LinkButton.with_label(website, website);
+                link.has_frame = false;
+                link.halign = Gtk.Align.START;
+                link.margin_start = -12;
+                link.tooltip_text = website;
+                meta.append(link);
+            }
+
+            header.append(meta);
+            root.append(header);
+
+            var description = entry.summary.strip();
+            if (description != "") {
+                var desc = new Gtk.Label(description);
+                desc.xalign = 0;
+                desc.wrap = true;
+                desc.wrap_mode = Pango.WrapMode.WORD_CHAR;
+                desc.max_width_chars = 48;
+                desc.selectable = true;
+                desc.add_css_class("body");
+                root.append(desc);
+            }
+
+            return root;
+        }
+
+        private async void refresh_download_stamp(CatalogEntry entry, Gtk.Label version_label) {
+            if (entry.version.strip() != "" && entry.released.strip() != "") {
+                return;
+            }
+            try {
+                var filled = yield ReleaseResolver.fill_release_stamp(entry, null);
+                if (!filled || !version_label.get_mapped()) {
+                    return;
+                }
+                var stamp = version_date_text(entry);
+                version_label.set_text(stamp);
+                version_label.visible = stamp != "";
+                update_listing_title(entry);
+            } catch (Error e) {
+                debug("Could not fill download stamp for %s: %s", entry.name, e.message);
+            }
+        }
+
+        private static string version_date_text(CatalogEntry entry) {
+            var number = entry.version_number();
+            var date = released_display(entry.released);
+            if (number != "" && date != "") {
+                return "Version %s · %s".printf(number, date);
+            }
+            if (number != "") {
+                return "Version %s".printf(number);
+            }
+            if (date != "") {
+                return "Released %s".printf(date);
+            }
+            return "";
+        }
+
+        private static string released_display(string raw) {
+            var compact = raw.strip();
+            if (compact.length == 8) {
+                return "%s-%s-%s".printf(
+                    compact.substring(0, 4),
+                    compact.substring(4, 2),
+                    compact.substring(6, 2)
+                );
+            }
+            return compact;
+        }
+
+        private static string website_for(CatalogEntry entry) {
+            var page = entry.page_url.strip();
+            if (page != "") {
+                return page;
+            }
+            var repo = entry.github_repo.strip();
+            if (repo != "") {
+                return "https://github.com/%s".printf(repo);
+            }
+            return "";
         }
 
         private void start_download(CatalogEntry entry) {
