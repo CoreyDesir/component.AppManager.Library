@@ -71,12 +71,13 @@ namespace AppImageDownloader {
                     CatalogSource.AM,
                     CatalogSource.PORTABLE_LINUX_APPS,
                     CatalogSource.ANYLINUX,
-                    CatalogSource.ZAP
+                    CatalogSource.ZAP,
+                    CatalogSource.APPHUB
                 };
             } else {
                 var source = CatalogSource.from_cli(source_id);
                 if (source == null) {
-                    printerr("Unknown source \"%s\". Use catalog, hub, am, pla, anylinux, zap, or all.\n", source_id);
+                    printerr("Unknown source \"%s\". Use catalog, hub, am, pla, anylinux, zap, apphub, or all.\n", source_id);
                     return 1;
                 }
                 sources = { source };
@@ -159,7 +160,7 @@ Browse, search, and download AppImages.
 
   --search TERM       Print matching listings. Without options, the window opens.
   --browse            Print a sample from the catalogs.
-  --source ID         catalog, hub, am, pla, anylinux, zap, or all.
+  --source ID         catalog, hub, am, pla, anylinux, zap, apphub, or all.
   --resolve           Also print a download URL for the first listing.
   --refresh           Ignore cached catalogs.
   --version           Print the version.

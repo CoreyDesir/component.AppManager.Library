@@ -58,6 +58,12 @@ namespace AppImageDownloader.Core {
                     true
                 ),
                 new ReferenceLink(
+                    "AppHub",
+                    "https://xlc-dev.github.io/apphub/",
+                    "Static AppImage store. Searched from the AppHub API, then downloaded from each release.",
+                    true
+                ),
+                new ReferenceLink(
                     "Anylinux repository",
                     "https://github.com/pkgforge-dev/Anylinux-AppImages",
                     "Source repository for the Anylinux AppImage builds.",

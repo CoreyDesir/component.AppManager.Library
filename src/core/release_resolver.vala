@@ -95,6 +95,9 @@ namespace AppImageDownloader.Core {
             if (is_direct_appimage_url(entry.direct_url)) {
                 return entry.direct_url;
             }
+            if (entry.source == CatalogSource.APPHUB) {
+                return yield resolve_apphub(entry, cancellable);
+            }
             if (entry.ocs_id.strip() != "") {
                 return yield resolve_hub(entry, cancellable);
             }
@@ -149,6 +152,146 @@ namespace AppImageDownloader.Core {
                 return "download.AppImage";
             }
             return cleaned;
+        }
+
+        // AppHub summaries omit the developer site. The detail record has it.
+        public static async bool fill_author_website(CatalogEntry entry, Cancellable? cancellable = null) throws Error {
+            if (entry.author_url.strip() != "") {
+                return true;
+            }
+            if (entry.source != CatalogSource.APPHUB) {
+                return false;
+            }
+            var app = yield apphub_app(entry, cancellable);
+            note_apphub_author(entry, app);
+            return entry.author_url.strip() != "";
+        }
+
+        // Summaries omit download URLs. The detail record names the AppImage
+        // AppHub already matched to a CPU family, hosted by the upstream release.
+        private static async string resolve_apphub(CatalogEntry entry, Cancellable? cancellable) throws Error {
+            var app = yield apphub_app(entry, cancellable);
+            note_apphub_author(entry, app);
+            var status = JsonFields.str(app, "status").strip().down();
+            if (status == "revoked" || status == "quarantined") {
+                throw new IOError.FAILED("%s is %s on AppHub and cannot be downloaded.".printf(entry.name, status));
+            }
+            var release = JsonFields.obj(app, "latestRelease");
+            var artifacts = JsonFields.array(release, "artifacts");
+            if (artifacts == null || artifacts.get_length() == 0) {
+                throw new IOError.FAILED("AppHub has no AppImage release for %s.".printf(entry.name));
+            }
+            string? best_url = null;
+            string best_name = "";
+            int best_score = -1;
+            artifacts.foreach_element((arr, index, node) => {
+                if (node.get_node_type() != Json.NodeType.OBJECT) {
+                    return;
+                }
+                var artifact = node.get_object();
+                var score = apphub_artifact_score(artifact);
+                if (score > best_score) {
+                    best_score = score;
+                    best_url = JsonFields.str(artifact, "url").strip();
+                    best_name = JsonFields.str(artifact, "name").strip();
+                }
+            });
+            if (best_url == null || best_url == "" || best_score < 0) {
+                throw new IOError.FAILED(
+                    "AppHub has no installable AppImage for this architecture for %s.".printf(entry.name)
+                );
+            }
+            if (best_name != "") {
+                entry.download_name = best_name;
+            }
+            if (entry.version.strip() == "") {
+                entry.version = JsonFields.str(release, "version").strip();
+            }
+            if (entry.released.strip() == "") {
+                entry.released = CatalogEntry.compact_date(JsonFields.str(release, "publishedAt"));
+            }
+            var repo = normalize_github_repo(JsonFields.str(app, "repository")) ?? "";
+            if (repo != "" && entry.github_repo.strip() == "") {
+                entry.github_repo = repo;
+            }
+            return best_url;
+        }
+
+        private static async Json.Object apphub_app(CatalogEntry entry, Cancellable? cancellable) throws Error {
+            var id = entry.slug.strip();
+            if (id == "") {
+                throw new IOError.FAILED("AppHub listing for %s has no application id.".printf(entry.name));
+            }
+            var cache = new CatalogCache();
+            var text = yield cache.fetch(
+                "apphub-app-%s.json".printf(sanitize_filename(id)),
+                "%s/apps/%s.json".printf(APPHUB_API, Uri.escape_string(id)),
+                false,
+                cancellable
+            );
+            var parser = new Json.Parser();
+            try {
+                parser.load_from_data(text);
+            } catch (Error e) {
+                throw new IOError.FAILED("AppHub did not return a valid listing for %s.".printf(entry.name));
+            }
+            var root = parser.get_root();
+            if (root == null || root.get_node_type() != Json.NodeType.OBJECT) {
+                throw new IOError.FAILED("AppHub did not return a listing for %s.".printf(entry.name));
+            }
+            var app = JsonFields.obj(root.get_object(), "app");
+            if (app == null) {
+                throw new IOError.FAILED("AppHub listing for %s was empty.".printf(entry.name));
+            }
+            var copy = new Json.Object();
+            app.foreach_member((obj, name, node) => {
+                copy.set_member(name, node.copy());
+            });
+            return copy;
+        }
+
+        private static void note_apphub_author(CatalogEntry entry, Json.Object app) {
+            if (entry.author_url.strip() != "") {
+                return;
+            }
+            entry.author_url = CatalogEntry.http_url(JsonFields.str(JsonFields.obj(app, "developer"), "url"));
+        }
+
+        private static int apphub_artifact_score(Json.Object artifact) {
+            if (!json_bool(artifact, "installable", true)) {
+                return -1;
+            }
+            var url = JsonFields.str(artifact, "url").strip();
+            var name = JsonFields.str(artifact, "name");
+            if (url == "" || (!is_direct_appimage_url(url) && !name.down().has_suffix(".appimage"))) {
+                return -1;
+            }
+            var arch = JsonFields.str(artifact, "architecture").strip().down();
+            var host = HostInfo.arch();
+            if (arch == host) {
+                return 100;
+            }
+            if (host == "i686" && arch == "x86_64") {
+                return 40;
+            }
+            if (arch == "") {
+                return 20;
+            }
+            return -1;
+        }
+
+        private static bool json_bool(Json.Object obj, string key, bool fallback) {
+            if (!obj.has_member(key)) {
+                return fallback;
+            }
+            var node = obj.get_member(key);
+            if (node == null || node.is_null() || node.get_node_type() != Json.NodeType.VALUE) {
+                return fallback;
+            }
+            if (node.get_value_type() != typeof(bool)) {
+                return fallback;
+            }
+            return node.get_boolean();
         }
 
         private static async string resolve_hub(CatalogEntry entry, Cancellable? cancellable) throws Error {

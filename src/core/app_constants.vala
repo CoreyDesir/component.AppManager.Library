@@ -3,6 +3,8 @@ namespace AppImageDownloader.Core {
     public const string APPLICATION_NAME = "AppImage Downloader";
     public const string DATA_DIRNAME = "appimage-downloader";
     public const int CACHE_MAX_AGE_HOURS = 12;
+    public const string APPHUB_ORIGIN = "https://xlc-dev.github.io";
+    public const string APPHUB_API = "https://xlc-dev.github.io/apphub/api/v1";
     public const int BROWSE_LIMIT = 80;
     public const int BROWSE_ALL_LIMIT = 24;
     public const int SEARCH_LIMIT = 40;
