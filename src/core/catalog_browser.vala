@@ -16,6 +16,7 @@ namespace AppImageDownloader.Core {
         private Gee.List<CatalogEntry>? pla_entries;
         private Gee.List<CatalogEntry>? anylinux_entries;
         private Gee.List<CatalogEntry>? zap_entries;
+        private Gee.List<CatalogEntry>? apphub_entries;
 
         public async Gee.List<CatalogEntry> query(
             CatalogSource source,
@@ -45,6 +46,9 @@ namespace AppImageDownloader.Core {
                 break;
             case CatalogSource.ZAP:
                 all = yield zap_list(force, cancellable);
+                break;
+            case CatalogSource.APPHUB:
+                all = yield apphub_list(force, cancellable);
                 break;
             default:
                 all = new Gee.ArrayList<CatalogEntry>();
@@ -155,6 +159,19 @@ namespace AppImageDownloader.Core {
                 string github = "";
                 string direct = "";
                 string page = "";
+                string author_url = "";
+                var authors = JsonFields.array(item, "authors");
+                if (authors != null) {
+                    authors.foreach_element((author_arr, author_index, author_node) => {
+                        if (author_url != "") {
+                            return;
+                        }
+                        if (author_node.get_node_type() != Json.NodeType.OBJECT) {
+                            return;
+                        }
+                        author_url = JsonFields.str(author_node.get_object(), "url").strip();
+                    });
+                }
                 var links = JsonFields.array(item, "links");
                 if (links != null) {
                     links.foreach_element((link_arr, link_index, link_node) => {
@@ -178,7 +195,7 @@ namespace AppImageDownloader.Core {
                 if (page == "" && github != "") {
                     page = "https://github.com/%s".printf(github);
                 }
-                entries.add(new CatalogEntry(
+                var entry = new CatalogEntry(
                     CatalogSource.APPIMAGE_CATALOG,
                     name,
                     name,
@@ -192,7 +209,9 @@ namespace AppImageDownloader.Core {
                     "",
                     JsonFields.string_list(item, "categories"),
                     JsonFields.str(item, "license")
-                ));
+                );
+                entry.author_url = CatalogEntry.http_url(author_url);
+                entries.add(entry);
             });
             return entries;
         }
@@ -449,7 +468,7 @@ namespace AppImageDownloader.Core {
                 if (page == "" && repo != "") {
                     page = "https://github.com/%s".printf(repo);
                 }
-                entries.add(new CatalogEntry(
+                var entry = new CatalogEntry(
                     CatalogSource.ANYLINUX,
                     name,
                     slug,
@@ -463,7 +482,9 @@ namespace AppImageDownloader.Core {
                     "",
                     JsonFields.string_list(metadata, "categories"),
                     JsonFields.str(metadata, "projectLicense")
-                ));
+                );
+                entry.author_url = CatalogEntry.http_url(JsonFields.str(JsonFields.obj(metadata, "developer"), "url"));
+                entries.add(entry);
             });
             return entries;
         }
@@ -540,6 +561,104 @@ namespace AppImageDownloader.Core {
                 ));
             });
             return entries;
+        }
+
+        private async Gee.List<CatalogEntry> apphub_list(bool force, Cancellable? cancellable) throws Error {
+            if (!force && apphub_entries != null) {
+                return apphub_entries;
+            }
+            // AppHub publishes one list per CPU family. i686 has no list, so those
+            // machines use the x86_64 catalog, which is the one AppHub treats as default.
+            var arch = HostInfo.arch() == "aarch64" ? "aarch64" : "x86_64";
+            var url = "%s/architectures/%s.json".printf(APPHUB_API, arch);
+            var entries = new Gee.ArrayList<CatalogEntry>();
+            int page = 1;
+            while (url != "" && page <= 40) {
+                var text = yield cache.fetch(
+                    "apphub-%s-page-%d.json".printf(arch, page),
+                    url,
+                    force,
+                    cancellable
+                );
+                var root = parse_object(text, "AppHub");
+                parse_apphub_page(root, entries);
+                var next = apphub_next_url(root);
+                if (next == "" || next == url) {
+                    break;
+                }
+                url = next;
+                page++;
+            }
+            apphub_entries = entries;
+            return apphub_entries;
+        }
+
+        private static void parse_apphub_page(Json.Object root, Gee.List<CatalogEntry> entries) {
+            var items = JsonFields.array(root, "items");
+            if (items == null) {
+                return;
+            }
+            items.foreach_element((arr, index, node) => {
+                if (node.get_node_type() != Json.NodeType.OBJECT) {
+                    return;
+                }
+                var item = node.get_object();
+                var name = JsonFields.str(item, "name").strip();
+                var id = JsonFields.str(item, "id").strip();
+                if (name == "" || id == "") {
+                    return;
+                }
+                var status = JsonFields.str(item, "status").strip().down();
+                if (status == "revoked" || status == "quarantined") {
+                    return;
+                }
+                var release = JsonFields.obj(item, "latestRelease");
+                var slug = JsonFields.str(item, "slug").strip();
+                var page = apphub_absolute(JsonFields.str(item, "webUrl"));
+                if (page == "" && slug != "") {
+                    page = "%s/apphub/apps/%s/".printf(APPHUB_ORIGIN, Uri.escape_string(slug));
+                }
+                var icon = JsonFields.obj(item, "icon");
+                var icon_url = JsonFields.str(icon, "url").strip();
+                if (icon_url == "") {
+                    icon_url = JsonFields.str(icon, "source").strip();
+                }
+                var entry = new CatalogEntry(
+                    CatalogSource.APPHUB,
+                    name,
+                    id,
+                    TextUtil.truncate(JsonFields.str(item, "summary"), 280),
+                    JsonFields.str(release, "version").strip(),
+                    icon_url,
+                    page,
+                    "",
+                    "",
+                    "",
+                    "",
+                    JsonFields.string_list(item, "categories"),
+                    JsonFields.str(item, "projectLicense")
+                );
+                entry.released = CatalogEntry.compact_date(JsonFields.str(release, "publishedAt"));
+                entries.add(entry);
+            });
+        }
+
+        private static string apphub_next_url(Json.Object root) {
+            return apphub_absolute(JsonFields.str(JsonFields.obj(root, "pagination"), "next"));
+        }
+
+        private static string apphub_absolute(string path) {
+            var value = path.strip();
+            if (value == "") {
+                return "";
+            }
+            if (value.has_prefix("https://") || value.has_prefix("http://")) {
+                return value;
+            }
+            if (value.has_prefix("/")) {
+                return APPHUB_ORIGIN + value;
+            }
+            return APPHUB_ORIGIN + "/" + value;
         }
 
         private static Json.Object parse_object(string text, string source_name) throws Error {

@@ -123,11 +123,12 @@ namespace AppImageDownloader.Windows {
             filter_row.append(filter_label);
 
             string[] labels = { "All sources" };
+            labels += CatalogSource.AM.label();
+            labels += CatalogSource.ANYLINUX.label();
+            labels += CatalogSource.APPHUB.label();
             labels += CatalogSource.APPIMAGE_CATALOG.label();
             labels += CatalogSource.APPIMAGEHUB.label();
-            labels += CatalogSource.AM.label();
             labels += CatalogSource.PORTABLE_LINUX_APPS.label();
-            labels += CatalogSource.ANYLINUX.label();
             labels += CatalogSource.ZAP.label();
             source_filter = new Gtk.DropDown.from_strings(labels);
             filter_row.append(source_filter);
@@ -202,24 +203,27 @@ namespace AppImageDownloader.Windows {
         private CatalogSource[] selected_sources() {
             switch (source_filter.get_selected()) {
             case 1:
-                return { CatalogSource.APPIMAGE_CATALOG };
-            case 2:
-                return { CatalogSource.APPIMAGEHUB };
-            case 3:
                 return { CatalogSource.AM };
-            case 4:
-                return { CatalogSource.PORTABLE_LINUX_APPS };
-            case 5:
+            case 2:
                 return { CatalogSource.ANYLINUX };
+            case 3:
+                return { CatalogSource.APPHUB };
+            case 4:
+                return { CatalogSource.APPIMAGE_CATALOG };
+            case 5:
+                return { CatalogSource.APPIMAGEHUB };
             case 6:
+                return { CatalogSource.PORTABLE_LINUX_APPS };
+            case 7:
                 return { CatalogSource.ZAP };
             default:
                 return {
+                    CatalogSource.AM,
+                    CatalogSource.ANYLINUX,
+                    CatalogSource.APPHUB,
                     CatalogSource.APPIMAGE_CATALOG,
                     CatalogSource.APPIMAGEHUB,
-                    CatalogSource.AM,
                     CatalogSource.PORTABLE_LINUX_APPS,
-                    CatalogSource.ANYLINUX,
                     CatalogSource.ZAP
                 };
             }
@@ -505,7 +509,8 @@ namespace AppImageDownloader.Windows {
                 "Save the latest AppImage from %s into %s.".printf(entry.source_label, directory)
             );
             Gtk.Label version_label;
-            dialog.extra_child = build_download_preview(entry, out version_label);
+            Gtk.Box link_box;
+            dialog.extra_child = build_download_preview(entry, out version_label, out link_box);
             dialog.add_response("cancel", "Cancel");
             dialog.add_response("download", "Download");
             dialog.set_response_appearance("download", Adw.ResponseAppearance.SUGGESTED);
@@ -518,9 +523,10 @@ namespace AppImageDownloader.Windows {
             });
             dialog.present(this);
             refresh_download_stamp.begin(entry, version_label);
+            refresh_author_link.begin(entry, link_box);
         }
 
-        private Gtk.Widget build_download_preview(CatalogEntry entry, out Gtk.Label version_label) {
+        private Gtk.Widget build_download_preview(CatalogEntry entry, out Gtk.Label version_label, out Gtk.Box link_box) {
             var root = new Gtk.Box(Gtk.Orientation.VERTICAL, 12);
             root.hexpand = true;
             root.width_request = 360;
@@ -548,14 +554,14 @@ namespace AppImageDownloader.Windows {
             version_label.visible = stamp != "";
             meta.append(version_label);
 
+            link_box = meta;
             var website = website_for(entry);
             if (website != "") {
-                var link = new Gtk.LinkButton.with_label(website, website);
-                link.has_frame = false;
-                link.halign = Gtk.Align.START;
-                link.margin_start = -12;
-                link.tooltip_text = website;
-                meta.append(link);
+                meta.append(site_link(website, website));
+            }
+            var author = author_website_for(entry, website);
+            if (author != "") {
+                meta.append(author_link_row(author));
             }
 
             header.append(meta);
@@ -574,6 +580,44 @@ namespace AppImageDownloader.Windows {
             }
 
             return root;
+        }
+
+        private async void refresh_author_link(CatalogEntry entry, Gtk.Box link_box) {
+            if (entry.source != CatalogSource.APPHUB || entry.author_url.strip() != "") {
+                return;
+            }
+            try {
+                var filled = yield ReleaseResolver.fill_author_website(entry, null);
+                if (!filled || !link_box.get_mapped()) {
+                    return;
+                }
+                var author = author_website_for(entry, website_for(entry));
+                if (author == "") {
+                    return;
+                }
+                link_box.append(author_link_row(author));
+            } catch (Error e) {
+                debug("Could not load the author website for %s: %s", entry.name, e.message);
+            }
+        }
+
+        private static Gtk.Widget site_link(string url, string tooltip) {
+            var link = new Gtk.LinkButton.with_label(url, url);
+            link.has_frame = false;
+            link.halign = Gtk.Align.START;
+            link.margin_start = -12;
+            link.tooltip_text = tooltip;
+            return link;
+        }
+
+        private static Gtk.Widget author_link_row(string url) {
+            var row = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 6);
+            var caption = new Gtk.Label("Author");
+            caption.add_css_class("dim-label");
+            caption.valign = Gtk.Align.CENTER;
+            row.append(caption);
+            row.append(site_link(url, "Author website"));
+            return row;
         }
 
         private async void refresh_download_stamp(CatalogEntry entry, Gtk.Label version_label) {
@@ -631,6 +675,27 @@ namespace AppImageDownloader.Windows {
                 return "https://github.com/%s".printf(repo);
             }
             return "";
+        }
+
+        // Skip the author site when it is missing or already shown as the website.
+        private static string author_website_for(CatalogEntry entry, string website) {
+            var author = CatalogEntry.http_url(entry.author_url);
+            if (author == "" || same_site(author, website)) {
+                return "";
+            }
+            return author;
+        }
+
+        private static bool same_site(string a, string b) {
+            return trim_slash(a) == trim_slash(b);
+        }
+
+        private static string trim_slash(string url) {
+            var value = url.strip().down();
+            while (value.has_suffix("/")) {
+                value = value.substring(0, value.length - 1);
+            }
+            return value;
         }
 
         private void start_download(CatalogEntry entry) {

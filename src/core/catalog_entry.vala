@@ -5,7 +5,8 @@ namespace AppImageDownloader.Core {
         AM,
         PORTABLE_LINUX_APPS,
         ANYLINUX,
-        ZAP;
+        ZAP,
+        APPHUB;
 
         public string label() {
             switch (this) {
@@ -21,6 +22,8 @@ namespace AppImageDownloader.Core {
                 return "Anylinux";
             case ZAP:
                 return "Zap";
+            case APPHUB:
+                return "AppHub";
             default:
                 return "Unknown";
             }
@@ -40,6 +43,8 @@ namespace AppImageDownloader.Core {
                 return "anylinux";
             case ZAP:
                 return "zap";
+            case APPHUB:
+                return "apphub";
             default:
                 return "unknown";
             }
@@ -65,6 +70,9 @@ namespace AppImageDownloader.Core {
                 return ANYLINUX;
             case "zap":
                 return ZAP;
+            case "apphub":
+            case "app-hub":
+                return APPHUB;
             default:
                 return null;
             }
@@ -81,6 +89,8 @@ namespace AppImageDownloader.Core {
         public string released { get; set; default = ""; }
         public string icon_url { get; construct set; default = ""; }
         public string page_url { get; construct set; default = ""; }
+        // Project author's own site, when a catalog publishes one separately from page_url.
+        public string author_url { get; set; default = ""; }
         public string direct_url { get; construct set; default = ""; }
         public string github_repo { get; construct set; default = ""; }
         public string ocs_id { get; construct set; default = ""; }
@@ -165,6 +175,14 @@ namespace AppImageDownloader.Core {
                 value = value.substring(0, at);
             }
             return value;
+        }
+
+        public static string http_url(string raw) {
+            var value = raw.strip();
+            if (value.has_prefix("https://") || value.has_prefix("http://")) {
+                return value;
+            }
+            return "";
         }
 
         public static string compact_date(string raw) {
