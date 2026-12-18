@@ -63,5 +63,81 @@ namespace AppImageDownloader.Core {
             }
             return path;
         }
+
+        public Gee.ArrayList<SearchRecord> get_search_history() {
+            var records = new Gee.ArrayList<SearchRecord>();
+            var value = settings.get_value("search-history");
+            for (size_t i = 0; i < value.n_children(); i++) {
+                var child = value.get_child_value(i);
+                var term = dict_string(child, "term").strip();
+                if (term == "") {
+                    continue;
+                }
+                var source = dict_string(child, "source").strip();
+                if (source == "") {
+                    source = "all";
+                }
+                records.add(new SearchRecord(term, source, dict_string(child, "when")));
+            }
+            return records;
+        }
+
+        public void remember_search(string term, string source) {
+            var clean = term.strip();
+            if (clean == "") {
+                return;
+            }
+            var source_id = source.strip();
+            if (source_id == "") {
+                source_id = "all";
+            }
+            var stamp = new DateTime.now_local().format("%Y-%m-%dT%H:%M:%S");
+            var kept = new Gee.ArrayList<SearchRecord>();
+            kept.add(new SearchRecord(clean, source_id, stamp));
+            foreach (var existing in get_search_history()) {
+                if (kept.size >= SEARCH_HISTORY_LIMIT) {
+                    break;
+                }
+                if (existing.term.down() == clean.down() && existing.source == source_id) {
+                    continue;
+                }
+                kept.add(existing);
+            }
+            write_search_history(kept);
+        }
+
+        public void clear_search_history() {
+            settings.reset("search-history");
+        }
+
+        private void write_search_history(Gee.List<SearchRecord> records) {
+            var list = new VariantBuilder(new VariantType("aa{sv}"));
+            foreach (var record in records) {
+                var item = new VariantBuilder(new VariantType("a{sv}"));
+                item.add("{sv}", "term", new Variant.string(record.term));
+                item.add("{sv}", "source", new Variant.string(record.source));
+                item.add("{sv}", "when", new Variant.string(record.when));
+                list.add_value(item.end());
+            }
+            settings.set_value("search-history", list.end());
+        }
+
+        private static string dict_string(Variant dict, string key) {
+            var child = dict.lookup_value(key, VariantType.STRING);
+            if (child == null) {
+                return "";
+            }
+            return child.get_string();
+        }
+    }
+
+    public class SearchRecord : Object {
+        public string term { get; construct; }
+        public string source { get; construct; }
+        public string when { get; construct; }
+
+        public SearchRecord(string term, string source, string when) {
+            Object(term: term, source: source, when: when);
+        }
     }
 }

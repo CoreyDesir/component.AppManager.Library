@@ -316,6 +316,7 @@ namespace AppImageDownloader.Core {
                     ""
                 );
                 entry.released = released;
+                entry.size_bytes = CatalogEntry.bytes_from_kilobytes(JsonFields.str(item, "downloadsize1"));
                 entries.add(entry);
             });
             return entries;

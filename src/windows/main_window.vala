@@ -5,6 +5,8 @@ namespace AppImageDownloader.Windows {
     public class MainWindow : Adw.ApplicationWindow {
         private CatalogBrowser browser = new CatalogBrowser();
         private Gtk.SearchEntry search_entry;
+        private Gtk.MenuButton history_button;
+        private Gtk.Popover history_popover;
         private Gtk.Button search_button;
         private Gtk.Button browse_button;
         private Gtk.Spinner search_spinner;
@@ -16,7 +18,20 @@ namespace AppImageDownloader.Windows {
         private Gtk.Button download_button;
         private Gtk.Button run_button;
         private Gtk.Button cancel_button;
-        private Adw.Banner saved_banner;
+        private enum SortField {
+            NONE,
+            NAME,
+            SIZE,
+            DATE
+        }
+        private Gtk.MenuButton sort_button;
+        private SimpleAction sort_size_action;
+        private SimpleAction sort_date_action;
+        private SortField sort_field = SortField.NONE;
+        private bool sort_ascending = true;
+        private Gtk.Revealer saved_banner;
+        private Gtk.Label saved_banner_label;
+        private uint saved_banner_timeout = 0;
         private Gee.ArrayList<CatalogEntry> results = new Gee.ArrayList<CatalogEntry>();
         private Gee.HashMap<string, string> saved_files = new Gee.HashMap<string, string>();
         private CatalogEntry? selected_entry;
@@ -39,6 +54,7 @@ namespace AppImageDownloader.Windows {
                 if (download_cancellable != null) {
                     download_cancellable.cancel();
                 }
+                cancel_saved_banner_timeout();
                 return false;
             });
         }
@@ -97,6 +113,7 @@ namespace AppImageDownloader.Windows {
             toolbar.content = root;
 
             var search_row = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 8);
+            search_row.append(build_history_button());
             search_entry = new Gtk.SearchEntry();
             search_entry.placeholder_text = "Search apps…";
             search_entry.hexpand = true;
@@ -152,11 +169,8 @@ namespace AppImageDownloader.Windows {
                 }
             });
 
-            saved_banner = new Adw.Banner("");
-            saved_banner.revealed = false;
-            saved_banner.button_label = "Open folder";
-            saved_banner.button_clicked.connect(on_open_saved_folder);
-            root.append(saved_banner);
+            root.append(build_saved_banner());
+            root.append(build_sort_row());
 
             var scrolled = new Gtk.ScrolledWindow();
             scrolled.vexpand = true;
@@ -229,12 +243,139 @@ namespace AppImageDownloader.Windows {
             }
         }
 
+        private string selected_source_id() {
+            switch (source_filter.get_selected()) {
+            case 1:
+                return CatalogSource.AM.cli_id();
+            case 2:
+                return CatalogSource.ANYLINUX.cli_id();
+            case 3:
+                return CatalogSource.APPHUB.cli_id();
+            case 4:
+                return CatalogSource.APPIMAGE_CATALOG.cli_id();
+            case 5:
+                return CatalogSource.APPIMAGEHUB.cli_id();
+            case 6:
+                return CatalogSource.PORTABLE_LINUX_APPS.cli_id();
+            case 7:
+                return CatalogSource.ZAP.cli_id();
+            default:
+                return "all";
+            }
+        }
+
+        private void select_source_id(string id) {
+            uint index = 0;
+            var source = CatalogSource.from_cli(id);
+            if (source != null) {
+                switch (source) {
+                case CatalogSource.AM:
+                    index = 1;
+                    break;
+                case CatalogSource.ANYLINUX:
+                    index = 2;
+                    break;
+                case CatalogSource.APPHUB:
+                    index = 3;
+                    break;
+                case CatalogSource.APPIMAGE_CATALOG:
+                    index = 4;
+                    break;
+                case CatalogSource.APPIMAGEHUB:
+                    index = 5;
+                    break;
+                case CatalogSource.PORTABLE_LINUX_APPS:
+                    index = 6;
+                    break;
+                case CatalogSource.ZAP:
+                    index = 7;
+                    break;
+                }
+            }
+            source_filter.selected = index;
+        }
+
+        private Gtk.Widget build_history_button() {
+            history_button = new Gtk.MenuButton();
+            history_button.icon_name = "document-open-recent-symbolic";
+            history_button.tooltip_text = "Recent searches";
+            history_button.add_css_class("flat");
+            history_popover = new Gtk.Popover();
+            history_button.set_popover(history_popover);
+            history_button.notify["active"].connect(() => {
+                if (history_button.active) {
+                    history_popover.child = build_history_menu();
+                }
+            });
+            return history_button;
+        }
+
+        private Gtk.Widget build_history_menu() {
+            var box = new Gtk.Box(Gtk.Orientation.VERTICAL, 0);
+            var records = AppSettings.get_default().get_search_history();
+            if (records.size == 0) {
+                var empty = new Gtk.Label("No recent searches");
+                empty.margin_top = 8;
+                empty.margin_bottom = 8;
+                empty.margin_start = 12;
+                empty.margin_end = 12;
+                empty.xalign = 0;
+                empty.sensitive = false;
+                box.append(empty);
+            } else {
+                foreach (var record in records) {
+                    var text = history_label(record);
+                    var label = new Gtk.Label(text);
+                    label.xalign = 0;
+                    label.ellipsize = Pango.EllipsizeMode.END;
+                    label.max_width_chars = 48;
+                    var item = new Gtk.Button();
+                    item.child = label;
+                    item.add_css_class("flat");
+                    item.tooltip_text = text;
+                    var chosen = record;
+                    item.clicked.connect(() => {
+                        history_popover.popdown();
+                        replay_search(chosen);
+                    });
+                    box.append(item);
+                }
+            }
+
+            box.append(new Gtk.Separator(Gtk.Orientation.HORIZONTAL));
+            var clear = new Gtk.Button.with_label("Clear search history");
+            clear.add_css_class("flat");
+            clear.sensitive = records.size > 0;
+            clear.clicked.connect(() => {
+                AppSettings.get_default().clear_search_history();
+                history_popover.popdown();
+            });
+            box.append(clear);
+            return box;
+        }
+
+        private static string history_label(SearchRecord record) {
+            if (record.source == "" || record.source == "all") {
+                return record.term;
+            }
+            var source = CatalogSource.from_cli(record.source);
+            var name = source == null ? record.source : source.label();
+            return "%s · %s".printf(record.term, name);
+        }
+
+        private void replay_search(SearchRecord record) {
+            search_entry.set_text(record.term);
+            select_source_id(record.source);
+            on_search_clicked();
+        }
+
         private void on_search_clicked() {
             var query = search_entry.get_text().strip();
             if (query == "") {
                 status_label.set_text("Enter a search term, or choose Browse.");
                 return;
             }
+            AppSettings.get_default().remember_search(query, selected_source_id());
             start_query(query, false, false);
         }
 
@@ -255,6 +396,7 @@ namespace AppImageDownloader.Windows {
                 search_cancellable.cancel();
             }
             search_cancellable = new Cancellable();
+            reset_sort_button();
             has_last_query = true;
             last_query = query;
             last_was_browse = browse;
@@ -333,6 +475,185 @@ namespace AppImageDownloader.Windows {
             }
         }
 
+        private Gtk.Widget build_sort_row() {
+            var name_action = new SimpleAction("sort-name", null);
+            name_action.activate.connect(() => apply_sort(SortField.NAME));
+            add_action(name_action);
+
+            sort_size_action = new SimpleAction("sort-size", null);
+            sort_size_action.activate.connect(() => apply_sort(SortField.SIZE));
+            sort_size_action.set_enabled(false);
+            add_action(sort_size_action);
+
+            sort_date_action = new SimpleAction("sort-date", null);
+            sort_date_action.activate.connect(() => apply_sort(SortField.DATE));
+            sort_date_action.set_enabled(false);
+            add_action(sort_date_action);
+
+            var menu = new Menu();
+            menu.append("Alphabetical", "win.sort-name");
+            menu.append("Package size", "win.sort-size");
+            menu.append("Release date", "win.sort-date");
+
+            sort_button = new Gtk.MenuButton();
+            sort_button.icon_name = "view-sort-ascending-symbolic";
+            sort_button.tooltip_text = "Sort results";
+            sort_button.always_show_arrow = true;
+            sort_button.add_css_class("flat");
+            sort_button.halign = Gtk.Align.START;
+            sort_button.menu_model = menu;
+
+            var row = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 0);
+            row.append(sort_button);
+            return row;
+        }
+
+        private void apply_sort(SortField field) {
+            if (results.size == 0) {
+                return;
+            }
+            if (sort_field == field) {
+                sort_ascending = !sort_ascending;
+            } else {
+                sort_field = field;
+                // Name reads A to Z. Size and date lead with the largest and newest.
+                sort_ascending = field == SortField.NAME;
+            }
+            sort_results();
+            update_sort_button();
+            populate_results();
+        }
+
+        private void sort_results() {
+            if (sort_field == SortField.NONE) {
+                return;
+            }
+            var field = sort_field;
+            var ascending = sort_ascending;
+            results.sort((a, b) => compare_results(a, b, field, ascending));
+        }
+
+        private static int compare_results(
+            CatalogEntry a,
+            CatalogEntry b,
+            SortField field,
+            bool ascending
+        ) {
+            int order = 0;
+            switch (field) {
+            case SortField.SIZE:
+                order = compare_size(a, b, ascending);
+                break;
+            case SortField.DATE:
+                order = compare_date(a, b, ascending);
+                break;
+            default:
+                order = a.name.down().collate(b.name.down());
+                if (!ascending) {
+                    order = -order;
+                }
+                break;
+            }
+            if (order == 0) {
+                order = a.name.down().collate(b.name.down());
+            }
+            if (order == 0) {
+                order = a.source_label.down().collate(b.source_label.down());
+            }
+            return order;
+        }
+
+        // Listings without a size stay at the bottom in either direction.
+        private static int compare_size(CatalogEntry a, CatalogEntry b, bool ascending) {
+            var a_known = a.size_bytes > 0;
+            var b_known = b.size_bytes > 0;
+            if (a_known != b_known) {
+                return a_known ? -1 : 1;
+            }
+            if (!a_known || a.size_bytes == b.size_bytes) {
+                return 0;
+            }
+            var order = a.size_bytes < b.size_bytes ? -1 : 1;
+            return ascending ? order : -order;
+        }
+
+        // Listings without a release day stay at the bottom in either direction.
+        private static int compare_date(CatalogEntry a, CatalogEntry b, bool ascending) {
+            var a_date = a.released.strip();
+            var b_date = b.released.strip();
+            var a_known = a_date.length == 8;
+            var b_known = b_date.length == 8;
+            if (a_known != b_known) {
+                return a_known ? -1 : 1;
+            }
+            if (!a_known) {
+                return 0;
+            }
+            var order = a_date.collate(b_date);
+            return ascending ? order : -order;
+        }
+
+        private void update_sort_button() {
+            if (sort_button == null) {
+                return;
+            }
+            sort_button.icon_name = sort_ascending
+                ? "view-sort-ascending-symbolic"
+                : "view-sort-descending-symbolic";
+            switch (sort_field) {
+            case SortField.NAME:
+                sort_button.tooltip_text = sort_ascending
+                    ? "Alphabetical, A to Z"
+                    : "Alphabetical, Z to A";
+                break;
+            case SortField.SIZE:
+                sort_button.tooltip_text = sort_ascending
+                    ? "Package size, smallest first"
+                    : "Package size, largest first";
+                break;
+            case SortField.DATE:
+                sort_button.tooltip_text = sort_ascending
+                    ? "Release date, oldest first"
+                    : "Release date, newest first";
+                break;
+            default:
+                sort_button.icon_name = "view-sort-ascending-symbolic";
+                sort_button.tooltip_text = "Sort results";
+                break;
+            }
+        }
+
+        private void refresh_sort_actions() {
+            bool any_size = false;
+            bool any_date = false;
+            foreach (var entry in results) {
+                if (entry.size_bytes > 0) {
+                    any_size = true;
+                }
+                if (entry.released.strip().length == 8) {
+                    any_date = true;
+                }
+            }
+            if (sort_size_action != null) {
+                sort_size_action.set_enabled(any_size);
+            }
+            if (sort_date_action != null) {
+                sort_date_action.set_enabled(any_date);
+            }
+        }
+
+        private void reset_sort_button() {
+            sort_field = SortField.NONE;
+            sort_ascending = true;
+            update_sort_button();
+            if (sort_size_action != null) {
+                sort_size_action.set_enabled(false);
+            }
+            if (sort_date_action != null) {
+                sort_date_action.set_enabled(false);
+            }
+        }
+
         private void clear_results() {
             populating = true;
             Gtk.Widget? child = results_list.get_first_child();
@@ -352,6 +673,7 @@ namespace AppImageDownloader.Windows {
                 results_list.append(build_result_row(entry));
             }
             populating = false;
+            refresh_sort_actions();
         }
 
         private Gtk.ListBoxRow build_result_row(CatalogEntry entry) {
@@ -382,6 +704,16 @@ namespace AppImageDownloader.Windows {
             title.ellipsize = Pango.EllipsizeMode.END;
             title.add_css_class("title-4");
             title_row.append(title);
+
+            var size = new Gtk.Label(entry.size_caption());
+            size.xalign = 0;
+            size.halign = Gtk.Align.START;
+            size.valign = Gtk.Align.CENTER;
+            size.add_css_class("caption");
+            size.add_css_class("dim-label");
+            size.visible = entry.size_caption() != "";
+            title_row.append(size);
+            row.set_data("size", size);
 
             var stamp = new Gtk.Label(entry.release_caption());
             stamp.xalign = 0;
@@ -428,12 +760,14 @@ namespace AppImageDownloader.Windows {
             int lookups = 0;
             foreach (var entry in entries) {
                 if (cancellable.is_cancelled()) {
+                    finish_enrich_sort();
                     return;
                 }
-                if (entry.version.strip() != "" && entry.released.strip() != "") {
+                if (entry.version.strip() != "" && entry.released.strip() != "" && entry.size_bytes > 0) {
                     continue;
                 }
                 if (lookups >= 40) {
+                    finish_enrich_sort();
                     return;
                 }
                 lookups++;
@@ -444,13 +778,25 @@ namespace AppImageDownloader.Windows {
                     }
                 } catch (Error e) {
                     if (cancellable.is_cancelled() || e is IOError.CANCELLED) {
+                        finish_enrich_sort();
                         return;
                     }
                     if (e.message.contains("403")) {
+                        finish_enrich_sort();
                         return;
                     }
                 }
             }
+            finish_enrich_sort();
+        }
+
+        private void finish_enrich_sort() {
+            refresh_sort_actions();
+            if (sort_field != SortField.SIZE && sort_field != SortField.DATE) {
+                return;
+            }
+            sort_results();
+            populate_results();
         }
 
         private void update_listing_title(CatalogEntry entry) {
@@ -461,6 +807,12 @@ namespace AppImageDownloader.Windows {
                     var stored = row.get_data<CatalogEntry>("entry");
                     var stamp = row.get_data<Gtk.Label>("stamp");
                     if (stored != null && stamp != null && stored.key == entry.key) {
+                        var size_label = row.get_data<Gtk.Label>("size");
+                        if (size_label != null) {
+                            var size = entry.size_caption();
+                            size_label.set_text(size);
+                            size_label.visible = size != "";
+                        }
                         var caption = entry.release_caption();
                         stamp.set_text(caption);
                         stamp.visible = caption != "";
@@ -621,7 +973,7 @@ namespace AppImageDownloader.Windows {
         }
 
         private async void refresh_download_stamp(CatalogEntry entry, Gtk.Label version_label) {
-            if (entry.version.strip() != "" && entry.released.strip() != "") {
+            if (entry.version.strip() != "" && entry.released.strip() != "" && entry.size_bytes > 0) {
                 return;
             }
             try {
@@ -641,16 +993,22 @@ namespace AppImageDownloader.Windows {
         private static string version_date_text(CatalogEntry entry) {
             var number = entry.version_number();
             var date = released_display(entry.released);
+            string stamp = "";
             if (number != "" && date != "") {
-                return "Version %s · %s".printf(number, date);
+                stamp = "Version %s · %s".printf(number, date);
+            } else if (number != "") {
+                stamp = "Version %s".printf(number);
+            } else if (date != "") {
+                stamp = "Released %s".printf(date);
             }
-            if (number != "") {
-                return "Version %s".printf(number);
+            var size = entry.size_caption();
+            if (size == "") {
+                return stamp;
             }
-            if (date != "") {
-                return "Released %s".printf(date);
+            if (stamp == "") {
+                return size;
             }
-            return "";
+            return "%s · %s".printf(size, stamp);
         }
 
         private static string released_display(string raw) {
@@ -707,7 +1065,7 @@ namespace AppImageDownloader.Windows {
             download_progress.pulse();
             download_button.sensitive = false;
             cancel_button.visible = true;
-            saved_banner.revealed = false;
+            dismiss_saved_banner();
             status_label.set_text("Preparing %s…".printf(entry.name));
             run_download.begin(entry, download_cancellable);
         }
@@ -745,8 +1103,7 @@ namespace AppImageDownloader.Windows {
                 }
                 saved_files.set(entry.key, destination);
                 saved_path = destination;
-                saved_banner.title = "Saved %s".printf(AppSettings.display_path(destination));
-                saved_banner.revealed = true;
+                show_saved_banner("Saved %s".printf(AppSettings.display_path(destination)));
                 status_label.set_text("Downloaded %s.".printf(entry.name));
                 update_run_button();
                 if (AppSettings.get_default().get_open_folder_after_download()) {
@@ -803,6 +1160,79 @@ namespace AppImageDownloader.Windows {
                 status_label.set_text("Started %s.".printf(Path.get_basename(saved_path)));
             } catch (Error e) {
                 status_label.set_text("Could not start the AppImage: %s".printf(TextUtil.brief_error(e.message)));
+            }
+        }
+
+        private Gtk.Widget build_saved_banner() {
+            var css = new Gtk.CssProvider();
+            css.load_from_string("""
+                .saved-banner {
+                    background-color: color-mix(in srgb, #7d7d83 30%, var(--window-bg-color));
+                    color: var(--window-fg-color);
+                    padding: 6px;
+                }
+            """);
+            var display = Gdk.Display.get_default();
+            if (display != null) {
+                Gtk.StyleContext.add_provider_for_display(
+                    display,
+                    css,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                );
+            }
+
+            var box = new Gtk.Box(Gtk.Orientation.HORIZONTAL, 6);
+            box.add_css_class("saved-banner");
+
+            var close = new Gtk.Button.from_icon_name("window-close-symbolic");
+            close.tooltip_text = "Close";
+            close.valign = Gtk.Align.CENTER;
+            close.add_css_class("flat");
+            close.clicked.connect(dismiss_saved_banner);
+            box.append(close);
+
+            saved_banner_label = new Gtk.Label("");
+            saved_banner_label.hexpand = true;
+            saved_banner_label.justify = Gtk.Justification.CENTER;
+            saved_banner_label.wrap = true;
+            saved_banner_label.wrap_mode = Pango.WrapMode.WORD_CHAR;
+            saved_banner_label.ellipsize = Pango.EllipsizeMode.END;
+            saved_banner_label.lines = 3;
+            saved_banner_label.add_css_class("heading");
+            box.append(saved_banner_label);
+
+            var open = new Gtk.Button.with_label("Open folder");
+            open.valign = Gtk.Align.CENTER;
+            open.clicked.connect(on_open_saved_folder);
+            box.append(open);
+
+            saved_banner = new Gtk.Revealer();
+            saved_banner.transition_type = Gtk.RevealerTransitionType.SLIDE_DOWN;
+            saved_banner.reveal_child = false;
+            saved_banner.child = box;
+            return saved_banner;
+        }
+
+        private void show_saved_banner(string title) {
+            saved_banner_label.label = title;
+            saved_banner.reveal_child = true;
+            cancel_saved_banner_timeout();
+            saved_banner_timeout = Timeout.add_seconds(10, () => {
+                saved_banner_timeout = 0;
+                saved_banner.reveal_child = false;
+                return false;
+            });
+        }
+
+        private void dismiss_saved_banner() {
+            cancel_saved_banner_timeout();
+            saved_banner.reveal_child = false;
+        }
+
+        private void cancel_saved_banner_timeout() {
+            if (saved_banner_timeout != 0) {
+                Source.remove(saved_banner_timeout);
+                saved_banner_timeout = 0;
             }
         }
 

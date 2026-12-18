@@ -97,6 +97,8 @@ namespace AppImageDownloader.Core {
         public string download_name { get; construct set; default = ""; }
         public string categories { get; construct set; default = ""; }
         public string license { get; construct set; default = ""; }
+        // Download size in bytes. Zero means the catalog did not publish one.
+        public int64 size_bytes { get; set; default = 0; }
 
         public CatalogEntry(
             CatalogSource source,
@@ -152,12 +154,36 @@ namespace AppImageDownloader.Core {
             return "(version %s | %s)".printf(number, date);
         }
 
-        public string listing_title() {
-            var caption = release_caption();
-            if (caption == "") {
-                return name;
+        public string size_caption() {
+            if (size_bytes <= 0) {
+                return "";
             }
-            return "%s %s".printf(name, caption);
+            return format_size((uint64) size_bytes);
+        }
+
+        public string listing_title() {
+            var title = name;
+            var size = size_caption();
+            if (size != "") {
+                title = "%s %s".printf(title, size);
+            }
+            var caption = release_caption();
+            if (caption != "") {
+                title = "%s %s".printf(title, caption);
+            }
+            return title;
+        }
+
+        // Open Collaboration Services reports downloadsize in kilobytes.
+        public static int64 bytes_from_kilobytes(string raw) {
+            int64 kilobytes;
+            if (!int64.try_parse(raw.strip(), out kilobytes) || kilobytes <= 0) {
+                return 0;
+            }
+            if (kilobytes > int64.MAX / 1024) {
+                return 0;
+            }
+            return kilobytes * 1024;
         }
 
         public string version_number() {

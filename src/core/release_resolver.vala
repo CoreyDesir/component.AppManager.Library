@@ -37,16 +37,27 @@ namespace AppImageDownloader.Core {
             return null;
         }
 
-        // Fills version and released (YYYYMMDD) from the latest GitHub release.
-        // AM and Portable Linux Apps only name the app in their lists, so those
-        // rows consult the install script for the repository first.
+        // Fills version, released (YYYYMMDD), and the AppImage size when a release
+        // publishes them. AM and Portable Linux Apps only name the app in their
+        // lists, so those rows consult the install script for the repository first.
         public static async bool fill_release_stamp(CatalogEntry entry, Cancellable? cancellable = null) throws Error {
-            if (entry.version.strip() != "" && entry.released.strip() != "") {
+            var need_stamp = entry.version.strip() == "" || entry.released.strip() == "";
+            var need_size = entry.size_bytes <= 0;
+            if (!need_stamp && !need_size) {
                 return true;
+            }
+            var size_before = entry.size_bytes;
+            if (entry.source == CatalogSource.APPHUB) {
+                yield fill_apphub_release(entry, cancellable);
+                need_stamp = entry.version.strip() == "" || entry.released.strip() == "";
+                need_size = entry.size_bytes <= 0;
+                if (!need_stamp && !need_size) {
+                    return true;
+                }
             }
             var repo = yield github_repo_for_stamp(entry, cancellable);
             if (repo == null || repo.strip() == "") {
-                return false;
+                return entry.size_bytes > size_before;
             }
             var cache = new CatalogCache();
             string text;
@@ -64,23 +75,29 @@ namespace AppImageDownloader.Core {
                 if (e.message.contains("403")) {
                     throw e;
                 }
-                return false;
+                return entry.size_bytes > size_before;
             }
             var parser = new Json.Parser();
             try {
                 parser.load_from_data(text);
             } catch (Error e) {
-                return false;
+                return entry.size_bytes > size_before;
             }
             var root = parser.get_root();
             if (root == null || root.get_node_type() != Json.NodeType.OBJECT) {
-                return false;
+                return entry.size_bytes > size_before;
             }
             var release = root.get_object();
             var tag = JsonFields.str(release, "tag_name").strip();
             var published = CatalogEntry.compact_date(JsonFields.str(release, "published_at"));
+            if (entry.size_bytes <= 0) {
+                var bytes = best_asset_size(release);
+                if (bytes > 0) {
+                    entry.size_bytes = bytes;
+                }
+            }
             if (tag == "" || published == "") {
-                return false;
+                return entry.size_bytes > size_before;
             }
             if (entry.version.strip() == "") {
                 entry.version = tag;
@@ -89,6 +106,76 @@ namespace AppImageDownloader.Core {
                 entry.released = published;
             }
             return true;
+        }
+
+        // The list record names the release, but the AppImage size is on the detail.
+        private static async bool fill_apphub_release(CatalogEntry entry, Cancellable? cancellable) throws Error {
+            var app = yield apphub_app(entry, cancellable);
+            var release = JsonFields.obj(app, "latestRelease");
+            if (release == null) {
+                return false;
+            }
+            if (entry.version.strip() == "") {
+                entry.version = JsonFields.str(release, "version").strip();
+            }
+            if (entry.released.strip() == "") {
+                entry.released = CatalogEntry.compact_date(JsonFields.str(release, "publishedAt"));
+            }
+            if (entry.size_bytes <= 0) {
+                var bytes = best_apphub_size(release);
+                if (bytes > 0) {
+                    entry.size_bytes = bytes;
+                }
+            }
+            var repo = normalize_github_repo(JsonFields.str(app, "repository")) ?? "";
+            if (repo != "" && entry.github_repo.strip() == "") {
+                entry.github_repo = repo;
+            }
+            return entry.size_bytes > 0;
+        }
+
+        private static int64 best_apphub_size(Json.Object release) {
+            var artifacts = JsonFields.array(release, "artifacts");
+            if (artifacts == null) {
+                return 0;
+            }
+            int64 best = 0;
+            int best_score = -1;
+            artifacts.foreach_element((arr, index, node) => {
+                if (node.get_node_type() != Json.NodeType.OBJECT) {
+                    return;
+                }
+                var artifact = node.get_object();
+                var score = apphub_artifact_score(artifact);
+                if (score > best_score) {
+                    best_score = score;
+                    best = JsonFields.integer(artifact, "size");
+                }
+            });
+            return best_score >= 0 ? best : 0;
+        }
+
+        private static int64 best_asset_size(Json.Object release) {
+            var assets = JsonFields.array(release, "assets");
+            if (assets == null) {
+                return 0;
+            }
+            int64 best = 0;
+            int best_score = -1;
+            assets.foreach_element((arr, index, node) => {
+                if (node.get_node_type() != Json.NodeType.OBJECT) {
+                    return;
+                }
+                var asset = node.get_object();
+                var name = JsonFields.str(asset, "name");
+                var url = JsonFields.str(asset, "browser_download_url");
+                var score = asset_score(name);
+                if (url != "" && score > best_score) {
+                    best_score = score;
+                    best = JsonFields.integer(asset, "size");
+                }
+            });
+            return best_score >= 0 ? best : 0;
         }
 
         public static async string resolve(CatalogEntry entry, Cancellable? cancellable = null) throws Error {

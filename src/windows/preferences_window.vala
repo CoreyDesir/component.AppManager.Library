@@ -51,6 +51,24 @@ namespace AppImageDownloader.Windows {
             group.add(open_folder_row);
 
             page.add(group);
+
+            var search_group = new Adw.PreferencesGroup();
+            search_group.title = "Search";
+            search_group.description = "Recent searches stay on this computer. They are not sent to a catalog.";
+
+            var history_row = new Adw.ActionRow();
+            history_row.title = "Search history";
+            history_row.subtitle = "Up to 20 recent searches.";
+            var clear_history = new Gtk.Button.with_label("Clear");
+            clear_history.valign = Gtk.Align.CENTER;
+            clear_history.clicked.connect(() => {
+                AppSettings.get_default().clear_search_history();
+            });
+            history_row.add_suffix(clear_history);
+            history_row.activatable_widget = clear_history;
+            search_group.add(history_row);
+
+            page.add(search_group);
             add(page);
         }
 
