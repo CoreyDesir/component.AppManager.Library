@@ -133,6 +133,41 @@ Fedora example:
 sudo dnf install meson vala gcc pkgconf gtk4-devel libadwaita-devel json-glib-devel libgee-devel
 ```
 
+### User install (no root required)
+
+Installing into `$HOME/.local` requires no `sudo` and installs the binary, desktop launcher, icon, metainfo, and compiled GSettings schema under your home directory.
+
+First-time setup:
+
+```bash
+cd ~/Workspace/Components/component.AppManager.Library
+meson setup build/meson --prefix=$HOME/.local
+meson compile -C build/meson
+meson install -C build/meson
+update-desktop-database ~/.local/share/applications
+```
+
+Rebuild and run:
+
+```bash
+cd ~/Workspace/Components/component.AppManager.Library
+meson compile -C build/meson && meson install -C build/meson
+export PATH="$HOME/.local/bin:$PATH"
+appimage-downloader
+```
+
+### Usage
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+appimage-downloader                              # Launch GUI
+appimage-downloader --search inkscape            # Search catalogs
+appimage-downloader --browse --source catalog    # Browse a catalog
+appimage-downloader --version
+```
+
+### System-wide build (`/usr/local`)
+
 `meson compile` and `meson install` only work after `meson setup` has created the `build` directory. That setup writes `build.ninja` and `meson-info/` into the folder. If `build` is missing, Meson reports that the current directory is not a build directory. Configure it first, then compile and install:
 
 ```bash
@@ -190,6 +225,49 @@ src/
 data/
   desktop entry, metainfo, icon, GSettings schema
 ```
+
+---
+
+## Inspired by ApkManager
+
+AppImage Downloader was modeled on [**ApkManager**](https://github.com/GreenfireInc/ApkManager) (`git@github.com:GreenfireInc/ApkManager.git` / `https://github.com/GreenfireInc/ApkManager.git`), a native GTK 4 and Libadwaita desktop application for inspecting, decoding, and downloading Android APK files on Linux.
+
+In ApkManager, the **Get APKs** window (`src/windows/get_apks_window.vala`) lets you search and download APK packages across multiple public repositories (F-Droid, IzzyOnDroid, Aptoide, OpenAPK, APKMirror, and Uptodown) from a single unified interface. AppImage Downloader takes that multi-repository store window and turns it into a standalone application aimed at portable Linux `.AppImage` bundles instead of `.apk` packages.
+
+### How they are similar
+
+| Area | ApkManager (`Get APKs`) | AppImage Downloader |
+| --- | --- | --- |
+| **Stack & language** | Vala, Meson, GTK 4, Libadwaita, JSON-GLib, libgee | Same Vala + Meson + GTK 4 / Libadwaita stack |
+| **Project layout** | `meson.build`, `data/` (desktop entry, metainfo, GSettings schema, icons), and `src/` split into `core/`, `utils/`, and `windows/` | Same directory and module structure (`src/core/`, `src/utils/`, `src/windows/`, `data/`) |
+| **Multi-source storefront** | Queries multiple Android APK stores at once or filters to a single store | Queries seven AppImage catalogs (`catalog`, `hub`, `am`, `pla`, `anylinux`, `zap`, `apphub`) at once or filters to one |
+| **Direct artifact resolution** | Resolves store listings to direct `.apk` download URLs and saves them locally | Resolves catalog listings, AM scripts, and GitHub releases to direct `.AppImage` URLs for the host CPU architecture |
+| **Local, rootless workflow** | Installs both the app itself (`--prefix=$HOME/.local`) and downloaded packages in user space without root | Installs into `$HOME/.local` without `sudo` and saves portable `.AppImage` files into `~/Applications` (marked `0755`) without touching the system package manager |
+| **Settings & dialogs** | GSettings-backed Preferences, repository/source references, and Adwaita About dialog | GSettings-backed Preferences (`com.github.AppImageDownloader`), Catalog sources dialog, and Adwaita About dialog crediting ApkManager |
+
+---
+
+## Integration into AppManager (`toContribute/toContribute.kem-a.AppManager`)
+
+This project was built as a self-contained component to be integrated into [**AppManager**](https://github.com/kem-a/AppManager) (`toContribute/toContribute.kem-a.AppManager`), bringing built-in catalog browsing, search, and one-click AppImage acquisition directly into AppManager alongside its existing drag-and-drop and `appimg://` installation flows.
+
+Both projects share the exact same **Vala + Meson + GTK 4 + Libadwaita + JSON-GLib + libgee** stack and `src/{core,utils,windows}/` directory layout, so the modules map cleanly into AppManager's tree.
+
+### Where each piece fits in `toContribute/toContribute.kem-a.AppManager`
+
+| Component in `component.AppManager.Library` | Target location in `toContribute.kem-a.AppManager` | How it integrates |
+| --- | --- | --- |
+| `src/core/catalog_entry.vala`<br>`src/core/catalog_browser.vala`<br>`src/core/catalog_cache.vala`<br>`src/core/json_fields.vala`<br>`src/core/release_resolver.vala`<br>`src/core/reference_links.vala` | `src/core/` (added to `core_sources` in `meson.build` under `namespace AppManager.Core`) | Provides multi-catalog querying (`catalog`, `hub`, `am`, `pla`, `anylinux`, `zap`, `apphub`), 12-hour JSON caching in `~/.cache/app-manager/`, and architecture-aware direct `.AppImage` URL resolution. Can reuse AppManager's `TlsSession` / `libsoup-3.0` session and optional GitHub token from `src/core/token_store.vala` (`GitHubClient`) to avoid GitHub API rate limits. |
+| `src/windows/main_window.vala`<br>`src/windows/sources_window.vala` | `src/windows/get_appimages_window.vala` (or pushed as an `Adw.NavigationPage` inside `MainWindow.navigation_view`, registered in `src/meson.build` `app_ui_sources`) | Opens as a **Get AppImages** / **Browse Catalogs** view from `src/windows/main_window.vala`—accessible via the header bar, the primary menu (`build_menu_model()` alongside `Install AppImage…` and `Import AppImages…`), and the empty-state page (`empty_state_page`). |
+| Download → Install handoff (`ReleaseResolver.download_entry`) | `src/core/installer.vala` (`Installer.install`) & `src/windows/drop_window.vala` / `src/core/appimg_link.vala` | Instead of only saving the `.AppImage` and setting `0755`, a completed download in AppManager hands the resolved `.AppImage` (or its URL/checksum, matching `AppimgLink`) directly to `Installer.install()`—or opens `DropWindow`—so AppManager extracts the desktop entry and icon, applies AppHub sandbox policies (`AppHubPolicy`), records the update source in `InstallationRegistry`, and tracks the app for background/zsync updates. |
+| `data/com.github.AppImageDownloader.gschema.xml` (`search-history`, catalog cache preferences) | `data/com.github.AppManager.gschema.xml` & `src/windows/preferences_window.vala` | Merges the `search-history` (`aa{sv}`) key and catalog settings into AppManager's existing GSettings schema and Preferences dialog. |
+| `src/cli.vala` (`--search`, `--browse`, `--source`, `--resolve`, `--refresh`) | `src/main.vala` & `src/application.vala` CLI flag handling | Extends `app-manager` CLI flags alongside `app-manager install`, `update`, and `--update-check` so users can search catalogs and resolve/install AppImages from the terminal. |
+
+### End-to-end flow inside AppManager
+
+1. **Discover:** User clicks **Get AppImages…** in AppManager's main window or menu, searches or browses across the seven catalogs, and picks an application.
+2. **Resolve:** `ReleaseResolver` resolves the listing to the latest architecture-matching `.AppImage` asset (using AppManager's stored GitHub token from `TokenStore` when querying GitHub releases).
+3. **Install & Sandbox:** The downloaded file is passed into `Installer.install()`, which places it in `~/Applications`, wires up `~/.local/share/applications` desktop entries and icons, applies any matching AppHub sandbox template, and registers the release source in `InstallationRegistry` so AppManager's updater can keep it up to date.
 
 ---
 
