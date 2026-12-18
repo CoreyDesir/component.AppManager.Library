@@ -33,6 +33,30 @@ namespace AppImageDownloader.Core {
             return "";
         }
 
+        public static int64 integer(Json.Object? obj, string key) {
+            if (obj == null || !obj.has_member(key)) {
+                return 0;
+            }
+            var node = obj.get_member(key);
+            if (node == null || node.is_null() || node.get_node_type() != Json.NodeType.VALUE) {
+                return 0;
+            }
+            var type = node.get_value_type();
+            if (type == typeof(int64)) {
+                return node.get_int();
+            }
+            if (type == typeof(double)) {
+                return (int64) node.get_double();
+            }
+            if (type == typeof(string)) {
+                int64 parsed;
+                if (int64.try_parse((node.get_string() ?? "").strip(), out parsed)) {
+                    return parsed;
+                }
+            }
+            return 0;
+        }
+
         public static Json.Object? obj(Json.Object? parent, string key) {
             if (parent == null || !parent.has_member(key)) {
                 return null;

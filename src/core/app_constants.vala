@@ -8,6 +8,7 @@ namespace AppImageDownloader.Core {
     public const int BROWSE_LIMIT = 80;
     public const int BROWSE_ALL_LIMIT = 24;
     public const int SEARCH_LIMIT = 40;
+    public const int SEARCH_HISTORY_LIMIT = 20;
 
     public class HostInfo : Object {
         private static string? arch_cached;

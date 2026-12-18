@@ -15,5 +15,10 @@
       <default>false</default>
       <summary>Open the download folder when a download finishes</summary>
     </key>
+    <key name="search-history" type="aa{sv}">
+      <default>[]</default>
+      <summary>Recent searches</summary>
+      <description>Newest first. Each entry has term (s), source (s), and when (s, ISO-8601 local time).</description>
+    </key>
   </schema>
 </schemalist>
