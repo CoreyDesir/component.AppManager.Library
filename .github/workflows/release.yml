@@ -1,0 +1,181 @@
+name: Release packages
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  deb:
+    name: Debian (.deb)
+    needs: ci
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: bash .github/scripts/install-debian-build-deps.sh
+
+      - name: Build .deb
+        run: |
+          ./scripts/build-packages.sh deb
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  rpm:
+    name: RPM (.rpm)
+    needs: ci
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:41
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          dnf install -y \
+            rpm-build meson ninja-build vala gcc gcc-c++ \
+            gtk4-devel libadwaita-devel \
+            glib2-devel json-glib-devel libgee-devel \
+            curl desktop-file-utils git
+
+      - name: Build RPM
+        run: |
+          ./scripts/build-packages.sh rpm
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak
+    needs: ci
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+
+      - name: Build Flatpak bundle
+        run: |
+          flatpak remote-add --if-not-exists --user flathub \
+            https://flathub.org/repo/flathub.flatpakrepo
+          VERSION="$(grep "version:" meson.build | head -1 | sed "s/.*'\\([^']*\\)'.*/\\1/")"
+          flatpak-builder --user --install-deps-from=flathub --force-clean \
+            --repo=dist/flatpak-repo dist/flatpak-build \
+            packaging/flatpak/com.github.AppImageDownloader.yml
+          flatpak build-bundle dist/flatpak-repo \
+            "dist/com.github.AppImageDownloader-${VERSION}.flatpak" com.github.AppImageDownloader
+          ls -lh dist/*.flatpak
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+
+  snap:
+    name: Snap
+    needs: ci
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # The runner's Ubuntu 24.04 matches base: core24, so build directly
+      # on it instead of inside LXD (same approach as ApkManager).
+      - name: Install Snapcraft
+        run: sudo snap install snapcraft --classic
+
+      - name: Build snap
+        run: |
+          VERSION="$(grep "version:" meson.build | head -1 | sed "s/.*'\\([^']*\\)'.*/\\1/")"
+          mkdir -p dist
+          ln -sfn build/snap snap
+          sudo snapcraft pack --destructive-mode --verbose \
+            --output "dist/appimage-downloader_${VERSION}_amd64.snap"
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: snap
+          path: dist/*.snap
+          if-no-files-found: error
+
+  appimage:
+    name: AppImage
+    needs: ci
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: bash .github/scripts/install-debian-build-deps.sh
+
+      - name: Install AppImage tools
+        run: bash scripts/install-appimage-tools.sh
+
+      - name: Build AppImage
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          packaging/appimage/build-appimage.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [deb, rpm, flatpak, snap, appimage]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download all package artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: find release-assets -type f -ls
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: release-assets/**
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

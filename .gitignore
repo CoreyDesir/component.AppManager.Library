@@ -1,0 +1,34 @@
+# Build artifacts — but keep the tracked packaging recipes under build/
+build/**
+!build/debian/
+!build/debian/**
+!build/snap/
+!build/snap/**
+build/snap/parts/
+build/snap/stage/
+build/snap/prime/
+build/debian/appimage-downloader/
+build/debian/.debhelper/
+build/debian/debhelper-build-stamp
+build/debian/files
+build/debian/*.substvars
+/build/meson
+/build/meson-*/
+/build/AppDir
+/debian
+/snap
+dist/
+.meson-private/
+meson-logs/
+meson-info/
+
+# Compiled outputs
+*.o
+*.a
+*.so
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*~

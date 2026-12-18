@@ -1,0 +1,58 @@
+# Snapcraft only looks for snap/snapcraft.yaml under the project root.
+# Build from the repository root with snap/ symlinked to build/snap
+# (./scripts/build-packages.sh snap handles this automatically).
+name: appimage-downloader
+title: AppImage Downloader
+summary: Browse, search, and download AppImages
+description: |
+  AppImage Downloader is a small GTK 4 and Libadwaita application for
+  searching and browsing public AppImage catalogs (AppImage Catalog,
+  AppImageHub, AM, Portable Linux Apps, Anylinux, Zap, and AppHub),
+  picking a release, and saving a ready-to-run .AppImage file into
+  ~/Applications without installing into the system package database.
+
+version: '2026.12.18'
+# core24's gnome extension provides GNOME 46 (GTK 4.14, libadwaita 1.5).
+base: core24
+grade: devel
+confinement: strict
+license: GPL-3.0-or-later
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  appimage-downloader:
+    command: usr/bin/appimage-downloader
+    extensions: [gnome]
+    plugs:
+      - home
+      - network
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - removable-media
+    desktop: usr/share/applications/com.github.AppImageDownloader.desktop
+    common-id: com.github.AppImageDownloader
+
+parts:
+  appimage-downloader:
+    plugin: meson
+    meson-parameters:
+      - --prefix=/usr
+      - --libdir=lib
+    source: .
+    source-type: local
+    build-packages:
+      - valac
+      - libjson-glib-dev
+      - libgee-0.8-dev
+      - curl
+      - desktop-file-utils
+      - libglib2.0-bin
+    stage-packages:
+      - curl
+      - ca-certificates
+      - libgee-0.8-2

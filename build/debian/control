@@ -1,0 +1,36 @@
+Source: appimage-downloader
+Section: utils
+Priority: optional
+Maintainer: Corey Stedman <cordesir@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               meson (>= 0.64.0),
+               ninja-build,
+               valac (>= 0.56),
+               pkg-config,
+               libgtk-4-dev,
+               libadwaita-1-dev (>= 1.5),
+               libglib2.0-dev (>= 2.74),
+               libjson-glib-dev,
+               libgee-0.8-dev,
+               curl,
+               desktop-file-utils,
+               libglib2.0-bin
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://github.com/CoreyDesir/component.AppManager.Library
+Vcs-Browser: https://github.com/CoreyDesir/component.AppManager.Library
+Vcs-Git: https://github.com/CoreyDesir/component.AppManager.Library.git
+
+Package: appimage-downloader
+Architecture: any
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         curl,
+         xdg-utils
+Recommends: libfuse2t64 | libfuse2 | fuse3
+Description: Browse, search, and download AppImages from public catalogs
+ AppImage Downloader is a native GTK 4 and Libadwaita application for
+ searching and browsing public AppImage catalogs (AppImage Catalog,
+ AppImageHub, AM, Portable Linux Apps, Anylinux, Zap, and AppHub),
+ resolving the newest release asset for the host architecture, and saving
+ a ready-to-run .AppImage file into ~/Applications.

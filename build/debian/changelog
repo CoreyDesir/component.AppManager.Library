@@ -1,0 +1,9 @@
+appimage-downloader (2026.12.18-1) unstable; urgency=medium
+
+  * Initial Debian release of AppImage Downloader 2026.12.18.
+  * Multi-catalog search and browse across AppImage Catalog, AppImageHub, AM,
+    Portable Linux Apps, Anylinux, Zap, and AppHub.
+  * Package size display, result sorting (alphabetical, size, release date),
+    and 20-entry persistent search history.
+
+ -- Corey Stedman <cordesir@gmail.com>  Fri, 18 Dec 2026 10:45:00 -0500

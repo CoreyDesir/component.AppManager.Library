@@ -1,5 +1,5 @@
 project('appimage-downloader', ['vala', 'c'],
-  version: '0.1.0',
+  version: '2026.12.18',
   meson_version: '>=0.64.0',
   license: 'GPL-3.0-or-later'
 )

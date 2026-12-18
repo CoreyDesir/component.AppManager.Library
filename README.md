@@ -8,10 +8,13 @@
 
 A small GTK 4 and Libadwaita application for browsing portable Linux apps without installing them into the system package database.
 
-[![Version](https://img.shields.io/badge/version-0.1.0-7aa2ff?style=for-the-badge)](data/com.github.AppImageDownloader.metainfo.xml)
+[![Version](https://img.shields.io/badge/version-2026.12.18-7aa2ff?style=for-the-badge)](data/com.github.AppImageDownloader.metainfo.xml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-2f71f9?style=for-the-badge)](#license)
 [![Language](https://img.shields.io/badge/written%20in-Vala-7c3aed?style=for-the-badge)](https://vala.dev/)
 [![UI](https://img.shields.io/badge/UI-GTK%204%20%2B%20Libadwaita-34d399?style=for-the-badge)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
+[![Author](https://img.shields.io/badge/author-Corey%20Stedman-111827?style=for-the-badge&logo=github)](https://github.com/CoreyDesir)
+
+By **Corey Stedman** ([@CoreyDesir](https://github.com/CoreyDesir) on GitHub)
 
 </div>
 
@@ -198,6 +201,89 @@ Run the built binary without installing:
 
 ---
 
+## Distribution packages
+
+Build standalone **deb**, **rpm**, **Flatpak**, **Snap**, and **AppImage** packages from the repository root (modeled on [`Applications/ApkManager`](https://github.com/GreenfireInc/ApkManager)):
+
+```bash
+chmod +x scripts/build-packages.sh packaging/make-dist.sh packaging/appimage/build-appimage.sh
+./scripts/build-packages.sh deb        # Debian / Ubuntu / Mint (.deb)
+./scripts/build-packages.sh rpm        # Fedora / RHEL / openSUSE (.rpm + .src.rpm)
+./scripts/build-packages.sh flatpak    # Flatpak bundle (.flatpak)
+./scripts/build-packages.sh snap       # Snap package (.snap)
+./scripts/build-packages.sh appimage   # Portable AppImage (.AppImage)
+./scripts/build-packages.sh all        # Build every format supported on this host
+```
+
+All built artifacts are written to `dist/`. See [`docs/deployment/20261218.deployment.appimagedownloader.standalone-packaging.gemini-4-argon.md`](docs/deployment/20261218.deployment.appimagedownloader.standalone-packaging.gemini-4-argon.md) for the complete packaging manifests, spec files, and recipes.
+
+### Debian (`.deb`)
+
+```bash
+# Host dependencies
+sudo apt install build-essential debhelper meson ninja-build valac pkg-config \
+  libgtk-4-dev libadwaita-1-dev libglib2.0-dev libjson-glib-dev libgee-0.8-dev \
+  curl desktop-file-utils libglib2.0-bin devscripts
+
+# Build & install
+./scripts/build-packages.sh deb
+sudo apt install ./dist/appimage-downloader_2026.12.18-1_amd64.deb
+```
+
+### RPM (`.rpm`)
+
+```bash
+# Host dependencies (Fedora)
+sudo dnf install rpm-build meson ninja-build vala gcc pkgconf-pkg-config \
+  gtk4-devel libadwaita-devel glib2-devel json-glib-devel libgee-devel \
+  curl desktop-file-utils
+
+# Build & install
+./scripts/build-packages.sh rpm
+sudo dnf install ./dist/appimage-downloader-2026.12.18-1.*.x86_64.rpm
+```
+
+### Flatpak (`.flatpak`)
+
+```bash
+# Host dependencies
+sudo dnf install flatpak flatpak-builder   # or: sudo apt install flatpak flatpak-builder
+flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+
+# Build, install & run
+./scripts/build-packages.sh flatpak
+flatpak install --user dist/com.github.AppImageDownloader-2026.12.18.flatpak
+flatpak run com.github.AppImageDownloader
+```
+
+### Snap (`.snap`)
+
+```bash
+# Host dependencies
+sudo snap install snapcraft --classic
+
+# Build, install & run
+./scripts/build-packages.sh snap
+sudo snap install --dangerous dist/appimage-downloader_2026.12.18_amd64.snap
+appimage-downloader
+```
+
+### AppImage (`.AppImage`)
+
+```bash
+# Install linuxdeploy, linuxdeploy-plugin-gtk.sh, and appimagetool into ~/.local/bin
+chmod +x scripts/install-appimage-tools.sh
+./scripts/install-appimage-tools.sh
+export PATH="$HOME/.local/bin:$PATH"
+
+# Build & run
+./scripts/build-packages.sh appimage
+chmod +x dist/AppImageDownloader-2026.12.18-x86_64.AppImage
+./dist/AppImageDownloader-2026.12.18-x86_64.AppImage
+```
+
+---
+
 ## Preferences
 
 Stored in the `com.github.AppImageDownloader` schema:
@@ -268,6 +354,15 @@ Both projects share the exact same **Vala + Meson + GTK 4 + Libadwaita + JSON-GL
 1. **Discover:** User clicks **Get AppImages…** in AppManager's main window or menu, searches or browses across the seven catalogs, and picks an application.
 2. **Resolve:** `ReleaseResolver` resolves the listing to the latest architecture-matching `.AppImage` asset (using AppManager's stored GitHub token from `TokenStore` when querying GitHub releases).
 3. **Install & Sandbox:** The downloaded file is passed into `Installer.install()`, which places it in `~/Applications`, wires up `~/.local/share/applications` desktop entries and icons, applies any matching AppHub sandbox template, and registers the release source in `InstallationRegistry` so AppManager's updater can keep it up to date.
+
+---
+
+## Author
+
+**Corey Stedman**
+
+- GitHub: [@CoreyDesir](https://github.com/CoreyDesir) — [github.com/CoreyDesir](https://github.com/CoreyDesir)
+- This project: [CoreyDesir/component.AppManager.Library](https://github.com/CoreyDesir/component.AppManager.Library)
 
 ---
 

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - 'CS.*'
+  pull_request:
+    branches:
+      - main
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile (Ubuntu)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: bash .github/scripts/install-debian-build-deps.sh
+
+      - name: Meson setup and compile
+        run: |
+          meson setup build/meson --prefix=/usr
+          meson compile -C build/meson
+
+      - name: Smoke test CLI (headless)
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY
+          ./build/meson/src/appimage-downloader --version
